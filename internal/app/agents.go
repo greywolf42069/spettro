@@ -202,7 +202,8 @@ func (a *App) runOracle(ctx context.Context, result agent.RunResult) {
 	if a.oracle == nil || !a.oracle.Enabled() {
 		return
 	}
-	delta := oracleDelta(result)
+	ocfg := a.oracle.Config()
+	delta := oracleDelta(result, ocfg.MaxDeltaChars)
 	if delta == "" {
 		return
 	}
@@ -211,7 +212,7 @@ func (a *App) runOracle(ctx context.Context, result agent.RunResult) {
 	})
 }
 
-func oracleDelta(result agent.RunResult) string {
+func oracleDelta(result agent.RunResult, maxDeltaChars int) string {
 	var b strings.Builder
 	if content := strings.TrimSpace(result.Content); content != "" {
 		b.WriteString("### Assistant\n")
@@ -238,7 +239,16 @@ func oracleDelta(result agent.RunResult) string {
 			b.WriteString("\n")
 		}
 	}
-	return strings.TrimSpace(b.String())
+	delta := strings.TrimSpace(b.String())
+	if maxDeltaChars > 0 {
+		delta = truncateHeadTail(delta, maxDeltaChars)
+	}
+	return delta
+}
+// truncateHeadTail delegates to oracle.TruncateHeadTail so the cap is
+// enforced in both oracleDelta and Consult.
+func truncateHeadTail(s string, max int) string {
+	return oracle.TruncateHeadTail(s, max)
 }
 
 func compactOracleOutput(s string) string {

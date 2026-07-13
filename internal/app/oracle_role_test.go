@@ -249,7 +249,7 @@ func TestOracleDeltaIncludesAssistantAndToolSummaries(t *testing.T) {
 			{Name: "file-read", Status: "success", Output: "read output"},
 			{Name: "shell-exec", Status: "error", Output: "boom"},
 		},
-	})
+	}, 0)
 	for _, want := range []string{
 		"### Assistant",
 		"final answer",
@@ -264,21 +264,21 @@ func TestOracleDeltaIncludesAssistantAndToolSummaries(t *testing.T) {
 }
 
 func TestOracleDeltaOnlyTools(t *testing.T) {
-	delta := oracleDelta(agent.RunResult{Tools: []agent.ToolTrace{{Name: "grep", Status: "success"}}})
+	delta := oracleDelta(agent.RunResult{Tools: []agent.ToolTrace{{Name: "grep", Status: "success"}}}, 0)
 	if strings.Contains(delta, "### Assistant") || !strings.Contains(delta, "### Tools") {
 		t.Fatalf("tool-only delta = %q", delta)
 	}
 }
 
 func TestOracleDeltaToolWithoutStatus(t *testing.T) {
-	delta := oracleDelta(agent.RunResult{Tools: []agent.ToolTrace{{Name: "grep"}}})
+	delta := oracleDelta(agent.RunResult{Tools: []agent.ToolTrace{{Name: "grep"}}}, 0)
 	if delta != "### Tools\n- grep" {
 		t.Fatalf("delta for tool without status = %q", delta)
 	}
 }
 
 func TestOracleDeltaReturnsEmptyForEmptyResult(t *testing.T) {
-	if got := oracleDelta(agent.RunResult{}); got != "" {
+	if got := oracleDelta(agent.RunResult{}, 0); got != "" {
 		t.Fatalf("oracleDelta(empty) = %q, want empty", got)
 	}
 }
@@ -300,6 +300,57 @@ func TestCompactOracleOutputLeavesShortTextUnchangedExceptWhitespace(t *testing.
 	}
 }
 
+
+func TestTruncateHeadTailDoesNotTruncateShort(t *testing.T) {
+	got := truncateHeadTail("short", 1000)
+	if got != "short" {
+		t.Fatalf("truncateHeadTail short = %q", got)
+	}
+}
+
+func TestTruncateHeadTailPreservesHeadAndTail(t *testing.T) {
+	body := "AAAAA" + strings.Repeat("x", 200) + "BBBBB"
+	got := truncateHeadTail(body, 50)
+	if !strings.HasPrefix(got, "AAAAA") {
+		t.Fatalf("truncateHeadTail should preserve head, got: %q", got)
+	}
+	if !strings.HasSuffix(got, "BBBBB") {
+		t.Fatalf("truncateHeadTail should preserve tail, got: %q", got)
+	}
+	if !strings.Contains(got, "truncated") {
+		t.Fatalf("truncateHeadTail should include truncation marker, got: %q", got)
+	}
+}
+
+
+func TestOracleDeltaWithTruncation(t *testing.T) {
+	// Build content where a unique sentinel sits in the middle, beyond
+	// the head portion but before the tail portion.
+	middleSentinel := "<<<UNIQUE_MIDDLE_SENTINEL>>>"
+	longContent := "HEAD " + strings.Repeat("padding ", 300) + " " + middleSentinel + " " + strings.Repeat("padding ", 300) + " TAIL"
+	delta := oracleDelta(agent.RunResult{
+		Content: longContent,
+		Tools:   []agent.ToolTrace{{Name: "test", Status: "ok", Output: "done"}},
+	}, 200)
+	if delta == "" {
+		t.Fatal("oracleDelta with truncation should not be empty")
+	}
+	if !strings.Contains(delta, "HEAD") {
+		t.Fatal("oracleDelta truncation should preserve head content")
+	}
+	if !strings.Contains(delta, "TAIL") {
+		t.Fatal("oracleDelta truncation should preserve tail content")
+	}
+	if strings.Contains(delta, middleSentinel) {
+		t.Fatal("oracleDelta truncation should remove middle sentinel content")
+	}
+	if !strings.Contains(delta, "truncated") {
+		t.Fatal("oracleDelta truncation should include truncation marker")
+	}
+	if len([]rune(delta)) > 200 {
+		t.Fatalf("oracleDelta truncated delta length = %d, want <= 200", len([]rune(delta)))
+	}
+}
 func newRoleTestApp(out *bytes.Buffer, pm *provider.Manager, selected provider.Model) *App {
 	if out == nil {
 		out = &bytes.Buffer{}

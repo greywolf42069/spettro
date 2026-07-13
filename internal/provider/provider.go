@@ -149,6 +149,13 @@ type Request struct {
 	Images      []string
 	RequireFast bool
 	MaxTokens   int
+	// BudgetTokens decouples input budget validation from MaxTokens (output
+	// cap). 0 or unset → use MaxTokens for validation (backward compat).
+	// -1 → skip budget validation entirely. >0 → use this value as the
+	// total prompt budget cap for budget.Validate.
+	// The oracle uses -1: it pre-truncates its own input and needs
+	// MaxTokens only as the adapter-level output cap.
+	BudgetTokens int
 	// Thinking selects extended-thinking compute. Empty == ThinkingOff.
 	Thinking ThinkingLevel
 	// Tools, when non-empty, enables native tool calling for capable backends.

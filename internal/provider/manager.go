@@ -42,6 +42,20 @@ func NewManager() *Manager {
 	}
 }
 
+// resolveBudgetTokens determines the value passed to budget.Validate:
+//   - BudgetTokens == 0 → fall back to MaxTokens (backward compat)
+//   - BudgetTokens < 0  → 0, which disables budget validation
+//   - BudgetTokens > 0  → use BudgetTokens directly
+func resolveBudgetTokens(req Request) int {
+	if req.BudgetTokens == 0 {
+		return req.MaxTokens
+	}
+	if req.BudgetTokens < 0 {
+		return 0
+	}
+	return req.BudgetTokens
+}
+
 func (m *Manager) SetAPIKeys(keys map[string]string) {
 	m.mu.Lock()
 	m.apiKeys = make(map[string]string, len(keys))
@@ -315,7 +329,11 @@ func (m *Manager) sendOnce(ctx context.Context, providerName, modelName string, 
 		allParts = append(allParts, req.Prompt)
 	}
 	allParts = append(allParts, req.Images...)
-	if err := budget.Validate(req.MaxTokens, allParts...); err != nil {
+	// resolveBudgetTokens determines the value passed to budget.Validate:
+	//   - BudgetTokens == 0 → fall back to MaxTokens (backward compat)
+	//   - BudgetTokens < 0  → 0, which disables budget validation
+	//   - BudgetTokens > 0  → use BudgetTokens directly
+	if err := budget.Validate(resolveBudgetTokens(req), allParts...); err != nil {
 		return Response{}, err
 	}
 

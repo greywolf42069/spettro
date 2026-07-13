@@ -110,9 +110,11 @@ func New(in io.Reader, out io.Writer, cwdFn func() (string, error)) (*App, error
 		providers: pm,
 		manifest:  manifest,
 		oracle: oracle.New(oracle.Config{
-			Enabled:  cfg.OracleEnabled,
-			Provider: cfg.OracleProvider,
-			Model:    cfg.OracleModel,
+			Enabled:         cfg.OracleEnabled,
+			Provider:        cfg.OracleProvider,
+			Model:           cfg.OracleModel,
+			MaxOutputTokens: cfg.OracleMaxOutputTokens,
+			MaxDeltaChars:   cfg.OracleMaxDeltaChars,
 		}, pm),
 		ui: ui.NewRenderer(),
 	}

@@ -47,6 +47,14 @@ type UserConfig struct {
 	// Oracle config: background advisor model.
 	OracleProvider string `json:"oracle_provider,omitempty"`
 	OracleModel    string `json:"oracle_model,omitempty"`
+	// OracleMaxOutputTokens caps the oracle model's response (adapter
+	// MaxTokens). Default 300 keeps advice concise.
+	OracleMaxOutputTokens int `json:"oracle_max_output_tokens,omitempty"`
+	// OracleMaxDeltaChars truncates the transcript delta sent to the oracle
+	// to prevent input token waste. Default 1000 chars (~250 tokens).
+	// Budget validation is disabled for oracle requests (BudgetTokens=-1),
+	// so this cap controls cost, not API compliance.
+	OracleMaxDeltaChars int `json:"oracle_max_delta_chars,omitempty"`
 	OracleEnabled  bool   `json:"oracle_enabled"`
 
 	// Goal mode (/goal): autonomous run-until-done.
@@ -63,6 +71,8 @@ func Default() UserConfig {
 		AutoCompactEnabled:      true,
 		AutoCompactThresholdPct: 85,
 		AutoCompactMaxFailures:  3,
+		OracleMaxOutputTokens:   300,
+		OracleMaxDeltaChars:     1000,
 		APIKeys: map[string]string{
 			"openai-compatible": "",
 			"anthropic":         "",
@@ -118,6 +128,14 @@ func normalize(cfg UserConfig) (UserConfig, bool) {
 	}
 	if cfg.GoalNoProgressLimit <= 0 {
 		cfg.GoalNoProgressLimit = 3
+		changed = true
+	}
+	if cfg.OracleMaxOutputTokens <= 0 {
+		cfg.OracleMaxOutputTokens = def.OracleMaxOutputTokens
+		changed = true
+	}
+	if cfg.OracleMaxDeltaChars <= 0 {
+		cfg.OracleMaxDeltaChars = def.OracleMaxDeltaChars
 		changed = true
 	}
 	// GoalMaxIterations: 0 means unlimited, no default needed

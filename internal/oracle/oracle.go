@@ -41,6 +41,11 @@ type Config struct {
 	Enabled  bool   `json:"enabled"`
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
+	// MaxOutputTokens caps the advisor model's response. Default 300.
+	MaxOutputTokens int
+	// MaxDeltaChars truncates the transcript delta to prevent waste.
+	// oracle.New normalizes 0 to 1000. Negative means no truncation.
+	MaxDeltaChars int
 }
 
 // Oracle watches a primary agent transcript and produces advice.
@@ -54,10 +59,18 @@ type Oracle struct {
 	turnCount   int
 	consecFails int
 	delivered   map[string]Severity // normalized note → highest severity seen
+
 }
 
-// New creates an oracle.
+// New creates an oracle. Zero-valued MaxOutputTokens and MaxDeltaChars
+// are normalized to sensible defaults (300 and 1000 respectively).
 func New(cfg Config, pm *provider.Manager) *Oracle {
+	if cfg.MaxOutputTokens <= 0 {
+		cfg.MaxOutputTokens = 300
+	}
+	if cfg.MaxDeltaChars <= 0 {
+		cfg.MaxDeltaChars = 1000
+	}
 	return &Oracle{
 		cfg:       cfg,
 		pm:        pm,
@@ -142,12 +155,24 @@ func (o *Oracle) Consult(ctx context.Context, delta string, steer func(Advice)) 
 		return
 	}
 	prov, mod := o.cfg.Provider, o.cfg.Model
+	outMax := o.cfg.MaxOutputTokens
+	deltaMax := o.cfg.MaxDeltaChars
 	o.mu.Unlock()
-
+	if outMax <= 0 {
+		outMax = 300 // built-in floor
+	}
+	// Enforce input cap inside Consult as defense-in-depth: even if a
+	// caller bypasses oracleDelta the oracle never sends unbounded input.
+	text := delta
+	if deltaMax > 0 {
+		text = TruncateHeadTail(text, deltaMax)
+	}
 	resp, err := o.pm.Send(ctx, prov, mod, provider.Request{
-		Prompt:    oracleSystemPrompt + "\n\n### Session update\n\n" + delta,
-		MaxTokens: defaultMaxTokens,
+		Prompt:       oracleSystemPrompt + "\n\n### Session update\n\n" + text,
+		MaxTokens:    outMax,
+		BudgetTokens: -1, // skip budget validation; delta is pre-truncated
 	})
+
 	if err != nil {
 		o.recordFailure()
 		return
@@ -407,3 +432,22 @@ Output format — call advise() with your note and severity:
 advise(note="Your concise advice here.", severity="concern")
 
 If you have nothing to say, output nothing. Silence is the correct expression of "no concerns".`
+
+// TruncateHeadTail keeps the head and tail of a string when it exceeds max
+// runes, inserting a truncation marker. This preserves context from both the
+// beginning (what the agent was asked) and the end (what it decided).
+func TruncateHeadTail(s string, max int) string {
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	const marker = "\n... (oracle delta truncated) ...\n"
+	markerLen := len([]rune(marker))
+	if max <= markerLen {
+		return string(runes[:max])
+	}
+	remaining := max - markerLen
+	headLen := remaining / 2
+	tailLen := remaining - headLen
+	return string(runes[:headLen]) + marker + string(runes[len(runes)-tailLen:])
+}

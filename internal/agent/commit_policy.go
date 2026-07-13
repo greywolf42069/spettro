@@ -14,7 +14,7 @@ const spettroCoAuthorTrailer = "Co-Authored-By: Spettro <spettro@eyed.to>"
 
 // commitTrailerFlag is the formatted `--trailer "..."` token we inject into
 // rewritten git commit invocations. Single quotes keep the angle brackets safe
-// from shell expansion inside `bash -lc`.
+// from shell expansion inside `bash -c`.
 var commitTrailerFlag = " --trailer '" + spettroCoAuthorTrailer + "'"
 
 // EnforceCommitCoAuthor rewrites a shell command so that every `git commit`

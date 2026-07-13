@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"sync"
 
 	"spettro/internal/config"
 	"spettro/internal/oracle"
@@ -24,6 +25,8 @@ type App struct {
 	providers   *provider.Manager
 	manifest    config.AgentManifest
 	oracle      *oracle.Oracle
+	oracleMu    sync.Mutex
+	oracleGen   uint64
 	pendingPlan string
 	ui          *ui.Renderer
 	setup       *setupWizard
@@ -63,6 +66,39 @@ func (a *App) updateConfig(mut func(*config.UserConfig) error) error {
 		a.providers.SetAPIKeys(cfg.APIKeys)
 	}
 	return nil
+}
+
+func (a *App) oracleSnapshot() uint64 {
+	a.oracleMu.Lock()
+	defer a.oracleMu.Unlock()
+	return a.oracleGen
+}
+
+func (a *App) updateOracleLifecycle(cfgMut func(*config.UserConfig) error, oracleMut func()) error {
+	a.oracleMu.Lock()
+	defer a.oracleMu.Unlock()
+	if cfgMut != nil {
+		if err := a.updateConfig(cfgMut); err != nil {
+			return err
+		}
+	}
+	if oracleMut != nil {
+		oracleMut()
+	}
+	a.oracleGen++
+	return nil
+}
+
+func (a *App) deliverOracleAdvice(gen uint64, adv *oracle.Advice) {
+	if adv == nil {
+		return
+	}
+	a.oracleMu.Lock()
+	defer a.oracleMu.Unlock()
+	if a.oracleGen != gen || a.oracle == nil || !a.oracle.Enabled() {
+		return
+	}
+	a.printLine(a.ui.Panel("oracle", string(adv.Severity), adv.Note))
 }
 
 func New(in io.Reader, out io.Writer, cwdFn func() (string, error)) (*App, error) {
@@ -169,7 +205,7 @@ func (a *App) Run(ctx context.Context) error {
 		}
 
 		if strings.HasPrefix(line, "/") {
-			if err := a.handleCommand(line); err != nil {
+			if err := a.handleCommand(line, ctx); err != nil {
 				if err == io.EOF {
 					return nil
 				}

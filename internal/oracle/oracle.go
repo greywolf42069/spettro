@@ -38,9 +38,9 @@ type Advice struct {
 
 // Config holds the user's oracle settings.
 type Config struct {
-	Enabled  bool   `json:"enabled"`
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Enabled  bool
+	Provider string
+	Model    string
 	// MaxOutputTokens caps the advisor model's response. Default 300.
 	MaxOutputTokens int
 	// MaxDeltaChars truncates the transcript delta to prevent waste.
@@ -59,9 +59,8 @@ type Oracle struct {
 
 	immuneUntil int
 	turnCount   int
-	consecFails int
+	configGen   uint64
 	delivered   map[string]Severity // normalized note → highest severity seen
-
 }
 
 // New creates an oracle. Zero-valued MaxOutputTokens and MaxDeltaChars
@@ -95,6 +94,7 @@ func (o *Oracle) enabledLocked() bool {
 func (o *Oracle) SetEnabled(on bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.configGen++
 	o.cfg.Enabled = on
 	if !on {
 		o.resetLocked()
@@ -105,6 +105,7 @@ func (o *Oracle) SetEnabled(on bool) {
 func (o *Oracle) SetModel(providerName, model string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.configGen++
 	o.cfg.Provider = providerName
 	o.cfg.Model = model
 }
@@ -113,9 +114,13 @@ func (o *Oracle) SetModel(providerName, model string) {
 func (o *Oracle) AssignModel(providerName, model string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	o.configGen++
 	o.cfg.Provider = providerName
 	o.cfg.Model = model
 	o.cfg.Enabled = providerName != "" && model != ""
+	if !o.cfg.Enabled {
+		o.resetLocked()
+	}
 }
 
 // Config returns a copy of the current config.
@@ -138,27 +143,29 @@ func (o *Oracle) Status() string {
 	return fmt.Sprintf("oracle: on (%s/%s)", o.cfg.Provider, o.cfg.Model)
 }
 
-// Consult sends one transcript delta to the oracle model. Callers normally run
-// this in a goroutine; it blocks on the model request and invokes steer only
+// Consult sends one transcript delta to the oracle model. It returns advice only
 // when the model emits a valid advise(...) call that passes the emission guard.
-func (o *Oracle) Consult(ctx context.Context, delta string, steer func(Advice)) {
+// Lifecycle/config changes invalidate in-flight requests, so stale responses are
+// dropped before they can update guard state or reach callers.
+func (o *Oracle) Consult(ctx context.Context, delta string) *Advice {
 	if strings.TrimSpace(delta) == "" {
-		return
+		return nil
 	}
 
 	o.mu.Lock()
 	if !o.enabledLocked() {
 		o.mu.Unlock()
-		return
+		return nil
 	}
 	o.turnCount++
 	if o.immuneUntil > o.turnCount {
 		o.mu.Unlock()
-		return
+		return nil
 	}
 	prov, mod := o.cfg.Provider, o.cfg.Model
 	outMax := o.cfg.MaxOutputTokens
 	deltaMax := o.cfg.MaxDeltaChars
+	configGen := o.configGen
 	o.mu.Unlock()
 	if outMax <= 0 {
 		outMax = 300 // built-in floor
@@ -174,39 +181,21 @@ func (o *Oracle) Consult(ctx context.Context, delta string, steer func(Advice)) 
 		MaxTokens:    outMax,
 		BudgetTokens: -1, // skip budget validation; delta is pre-truncated
 	})
-
 	if err != nil {
-		o.recordFailure()
-		return
+		return nil
 	}
-	o.clearFailures()
 
 	advice := parseAdviseCall(strings.TrimSpace(resp.Content))
 	if advice == nil {
-		return
+		return nil
 	}
 
-	o.mu.Lock()
-	ok := o.emitLocked(advice.Note, advice.Severity)
-	o.mu.Unlock()
-	if ok && steer != nil {
-		steer(*advice)
-	}
-}
-
-func (o *Oracle) recordFailure() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.consecFails++
-	if o.consecFails >= 3 {
-		o.consecFails = 0
+	if o.configGen != configGen || !o.enabledLocked() || !o.emitLocked(advice.Note, advice.Severity) {
+		return nil
 	}
-}
-
-func (o *Oracle) clearFailures() {
-	o.mu.Lock()
-	o.consecFails = 0
-	o.mu.Unlock()
+	return advice
 }
 
 // emitLocked checks the emission guard and returns true if the advice should be
@@ -232,7 +221,6 @@ func (o *Oracle) emitLocked(note string, sev Severity) bool {
 func (o *Oracle) resetLocked() {
 	o.immuneUntil = 0
 	o.turnCount = 0
-	o.consecFails = 0
 	o.delivered = make(map[string]Severity)
 }
 

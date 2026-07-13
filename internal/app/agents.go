@@ -202,14 +202,15 @@ func (a *App) runOracle(ctx context.Context, result agent.RunResult) {
 	if a.oracle == nil || !a.oracle.Enabled() {
 		return
 	}
+	gen := a.oracleSnapshot()
 	ocfg := a.oracle.Config()
 	delta := oracleDelta(result, ocfg.MaxDeltaChars)
 	if delta == "" {
 		return
 	}
-	go a.oracle.Consult(ctx, delta, func(adv oracle.Advice) {
-		a.printLine(a.ui.Panel("oracle", string(adv.Severity), adv.Note))
-	})
+	go func() {
+		a.deliverOracleAdvice(gen, a.oracle.Consult(ctx, delta))
+	}()
 }
 
 func oracleDelta(result agent.RunResult, maxDeltaChars int) string {
@@ -245,6 +246,7 @@ func oracleDelta(result agent.RunResult, maxDeltaChars int) string {
 	}
 	return delta
 }
+
 // truncateHeadTail delegates to oracle.TruncateHeadTail so the cap is
 // enforced in both oracleDelta and Consult.
 func truncateHeadTail(s string, max int) string {

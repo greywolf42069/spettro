@@ -1,6 +1,16 @@
 package oracle
 
-import "testing"
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"spettro/internal/provider"
+)
 
 func TestNormalizeNote(t *testing.T) {
 	tests := []struct {
@@ -165,14 +175,13 @@ func TestSetEnabledOffResetsGuardState(t *testing.T) {
 	o.mu.Lock()
 	o.turnCount = 9
 	o.immuneUntil = 12
-	o.consecFails = 2
 	o.delivered["x"] = SeverityConcern
 	o.mu.Unlock()
 	o.SetEnabled(false)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.turnCount != 0 || o.immuneUntil != 0 || o.consecFails != 0 || len(o.delivered) != 0 {
-		t.Fatalf("SetEnabled(false) did not reset state: turn=%d immune=%d fails=%d delivered=%d", o.turnCount, o.immuneUntil, o.consecFails, len(o.delivered))
+	if o.turnCount != 0 || o.immuneUntil != 0 || len(o.delivered) != 0 {
+		t.Fatalf("SetEnabled(false) did not reset state: turn=%d immune=%d delivered=%d", o.turnCount, o.immuneUntil, len(o.delivered))
 	}
 }
 
@@ -265,44 +274,135 @@ func TestConfigStatus(t *testing.T) {
 	}
 }
 
-func TestRecordFailureCyclesAfterThree(t *testing.T) {
-	o := New(Config{}, nil)
-	o.recordFailure()
-	o.recordFailure()
-	o.mu.Lock()
-	if o.consecFails != 2 {
-		t.Fatalf("consecFails after two failures = %d", o.consecFails)
-	}
-	o.mu.Unlock()
-	o.recordFailure()
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.consecFails != 0 {
-		t.Fatalf("consecFails after third failure = %d, want reset", o.consecFails)
-	}
-}
-
-func TestClearFailures(t *testing.T) {
-	o := New(Config{}, nil)
-	o.recordFailure()
-	o.clearFailures()
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.consecFails != 0 {
-		t.Fatalf("clearFailures left consecFails=%d", o.consecFails)
-	}
-}
-
 func TestConsultSkipsEmptyDelta(t *testing.T) {
 	o := New(Config{Enabled: true, Provider: "p", Model: "m"}, nil)
-	o.Consult(nil, "   ", func(Advice) { t.Fatal("steer should not be called") })
+	if advice := o.Consult(nil, "   "); advice != nil {
+		t.Fatalf("Consult empty delta = %+v, want nil", advice)
+	}
 }
 
 func TestConsultSkipsWhenNotReady(t *testing.T) {
 	o := New(Config{Enabled: true, Provider: "p", Model: "m"}, nil)
-	o.Consult(nil, "delta", func(Advice) { t.Fatal("steer should not be called") })
+	if advice := o.Consult(nil, "delta"); advice != nil {
+		t.Fatalf("Consult without provider manager = %+v, want nil", advice)
+	}
+}
+func TestConsultReturnsAdviceFromProvider(t *testing.T) {
+	pm, providerName, modelName, release, started := blockedOracleManager(t, `advise(note="check bounds", severity="concern")`)
+	o := New(Config{Enabled: true, Provider: providerName, Model: modelName}, pm)
+	result := make(chan *Advice, 1)
+	go func() {
+		result <- o.Consult(context.Background(), "delta")
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("provider request did not start")
+	}
+	close(release)
+
+	select {
+	case advice := <-result:
+		if advice == nil || advice.Note != "check bounds" || advice.Severity != SeverityConcern {
+			t.Fatalf("Consult returned %+v, want concern advice", advice)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("consult did not return")
+	}
 }
 
+func TestConsultDropsAdviceAfterDisableWhileProviderBlocked(t *testing.T) {
+	pm, providerName, modelName, release, started := blockedOracleManager(t, `advise(note="stale advice", severity="concern")`)
+	o := New(Config{Enabled: true, Provider: providerName, Model: modelName}, pm)
+	result := make(chan *Advice, 1)
+
+	go func() {
+		result <- o.Consult(context.Background(), "delta")
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("provider request did not start")
+	}
+	o.SetEnabled(false)
+	close(release)
+
+	select {
+	case advice := <-result:
+		if advice != nil {
+			t.Fatalf("stale advice returned after disable: %+v", advice)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("consult did not return")
+	}
+	if len(o.Config().Provider) == 0 {
+		t.Fatal("disable should not clear assigned model")
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.delivered) != 0 || o.immuneUntil != 0 {
+		t.Fatalf("stale advice repopulated guard state: delivered=%d immune=%d", len(o.delivered), o.immuneUntil)
+	}
+}
+
+func TestConsultDropsAdviceAfterModelReplacementWhileProviderBlocked(t *testing.T) {
+	pm, providerName, modelName, release, started := blockedOracleManager(t, `advise(note="wrong model", severity="concern")`)
+	o := New(Config{Enabled: true, Provider: providerName, Model: modelName}, pm)
+	result := make(chan *Advice, 1)
+
+	go func() {
+		result <- o.Consult(context.Background(), "delta")
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("provider request did not start")
+	}
+	o.SetModel(providerName, "replacement-model")
+	close(release)
+
+	select {
+	case advice := <-result:
+		if advice != nil {
+			t.Fatalf("stale advice returned after model replacement: %+v", advice)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("consult did not return")
+	}
+}
+
+func blockedOracleManager(t *testing.T, response string) (*provider.Manager, string, string, chan struct{}, chan struct{}) {
+	t.Helper()
+	release := make(chan struct{})
+	started := make(chan struct{})
+	var startedOnce atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if startedOnce.CompareAndSwap(false, true) {
+			close(started)
+		}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		resp := map[string]any{
+			"id":     "chatcmpl-test",
+			"object": "chat.completion",
+			"choices": []map[string]any{
+				{"index": 0, "message": map[string]any{"role": "assistant", "content": response}, "finish_reason": "stop"},
+			},
+			"usage": map[string]any{"total_tokens": 30},
+		}
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	pm := provider.NewManager()
+	pm.AddLocalModels([]provider.Model{{Provider: srv.URL, Name: "test-model", Local: true}})
+	return pm, srv.URL, "test-model", release, started
+}
 func TestParseAdviseCall(t *testing.T) {
 	tests := []struct {
 		input string

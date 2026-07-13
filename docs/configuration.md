@@ -6,7 +6,7 @@ Spettro uses both project-local and user-global storage.
 
 | Path | Purpose |
 | --- | --- |
-| `config.json` | Active provider/model, permission, token budget, auto-compact, favorites, UI state, local endpoints, [thinking level](thinking.md). |
+| `config.json` | Active provider/model, permission, token budget, auto-compact, favorites, UI state, local endpoints, thinking level, and oracle advisor settings. |
 | `keys.enc` | Encrypted API keys map by provider ID. |
 | `trusted.json` | Permanently trusted project paths. |
 | `models.json` | Cached `models.dev` catalog. |
@@ -51,7 +51,7 @@ Spettro uses both project-local and user-global storage.
 
 ### Shell command approvals
 
-- Shell tools run via `bash -lc` (`shell-exec`/`bash`).
+- Shell tools run via `bash -c` (`shell-exec`/`bash`).
 - Some safe read-only commands are always allowed.
 - In non-`yolo` modes, non-default commands require approval.
 - Choosing "allow always" stores normalized command approvals in `.spettro/allowed_commands.json`.
@@ -82,7 +82,7 @@ Spettro uses both project-local and user-global storage.
 - Hook files are JSON and can be configured globally (`~/.spettro/hooks.json`) and per-project (`.spettro/hooks.json`).
 - Supported events: `PreToolUse`, `PostToolUse`, `PermissionRequest`, `SessionStart`.
 - Merge precedence: global rules load first; project rules override by `(event, matcher, id)`.
-- Hooks run via `bash -lc` and may emit a JSON decision line:
+- Hooks run via `bash -c` and may emit a JSON decision line:
   - `{"decision":"allow"}`
   - `{"decision":"deny","reason":"..."}`
 - `updated_args` is honored for `PreToolUse` shell tools.

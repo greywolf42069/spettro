@@ -166,15 +166,14 @@ func (a *App) handleRoleAssignment(line string) error {
 		a.printStatus()
 		a.printLine(fmt.Sprintf("Default model set to %s:%s.", selected.Provider, selected.Name))
 	case "2", "oracle":
-		if err := a.updateConfig(func(cfg *config.UserConfig) error {
+		if err := a.updateOracleLifecycle(func(cfg *config.UserConfig) error {
 			cfg.OracleProvider = selected.Provider
 			cfg.OracleModel = selected.Name
 			cfg.OracleEnabled = true
 			return nil
-		}); err != nil {
+		}, func() { a.oracle.AssignModel(selected.Provider, selected.Name) }); err != nil {
 			return err
 		}
-		a.oracle.AssignModel(selected.Provider, selected.Name)
 		a.modelPicker = nil
 		a.printLine(fmt.Sprintf("Oracle enabled with %s:%s.", selected.Provider, selected.Name))
 	default:

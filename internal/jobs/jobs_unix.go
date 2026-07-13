@@ -8,7 +8,7 @@ import (
 )
 
 // detach puts the command in its own process group so killing the job takes
-// down the whole tree (bash -lc spawns children) without touching spettro.
+// down the whole tree (bash -c spawns children) without touching spettro.
 func detach(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

@@ -300,7 +300,6 @@ func TestCompactOracleOutputLeavesShortTextUnchangedExceptWhitespace(t *testing.
 	}
 }
 
-
 func TestTruncateHeadTailDoesNotTruncateShort(t *testing.T) {
 	got := truncateHeadTail("short", 1000)
 	if got != "short" {
@@ -321,7 +320,6 @@ func TestTruncateHeadTailPreservesHeadAndTail(t *testing.T) {
 		t.Fatalf("truncateHeadTail should include truncation marker, got: %q", got)
 	}
 }
-
 
 func TestOracleDeltaWithTruncation(t *testing.T) {
 	// Build content where a unique sentinel sits in the middle, beyond
@@ -351,6 +349,33 @@ func TestOracleDeltaWithTruncation(t *testing.T) {
 		t.Fatalf("oracleDelta truncated delta length = %d, want <= 200", len([]rune(delta)))
 	}
 }
+
+func TestDeliverOracleAdviceDropsOldGenerationAfterDisable(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	var out bytes.Buffer
+	pm := provider.NewManager()
+	app := &App{
+		out:       &out,
+		cfg:       config.UserConfig{OracleProvider: "p", OracleModel: "m", OracleEnabled: true},
+		providers: pm,
+		oracle:    oracle.New(oracle.Config{Provider: "p", Model: "m", Enabled: true}, pm),
+		ui:        ui.NewRenderer(),
+	}
+
+	oldGen := app.oracleSnapshot()
+	if err := app.updateOracleLifecycle(func(cfg *config.UserConfig) error {
+		cfg.OracleEnabled = false
+		return nil
+	}, func() { app.oracle.SetEnabled(false) }); err != nil {
+		t.Fatalf("disable oracle: %v", err)
+	}
+	app.deliverOracleAdvice(oldGen, &oracle.Advice{Note: "stale advice", Severity: oracle.SeverityConcern})
+
+	if got := out.String(); got != "" {
+		t.Fatalf("stale oracle advice was printed after disable: %q", got)
+	}
+}
+
 func newRoleTestApp(out *bytes.Buffer, pm *provider.Manager, selected provider.Model) *App {
 	if out == nil {
 		out = &bytes.Buffer{}

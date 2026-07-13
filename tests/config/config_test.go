@@ -119,3 +119,51 @@ func TestLoadOrCreateNormalizesMissingCoreFields(t *testing.T) {
 		t.Fatalf("expected normalized permission %q, got %q", config.Default().Permission, got)
 	}
 }
+
+func TestOracleSettingsPersistInConfigJSON(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	cfg := config.Default()
+	cfg.OracleProvider = "anthropic"
+	cfg.OracleModel = "claude-oracle"
+	cfg.OracleEnabled = true
+	cfg.OracleMaxOutputTokens = 777
+	cfg.OracleMaxDeltaChars = 4321
+	if err := config.Save(cfg); err != nil {
+		t.Fatalf("save oracle config: %v", err)
+	}
+
+	p := filepath.Join(tmpHome, ".spettro", "config.json")
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	var persisted map[string]any
+	if err := json.Unmarshal(raw, &persisted); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if got, _ := persisted["oracle_provider"].(string); got != cfg.OracleProvider {
+		t.Fatalf("expected oracle_provider %q, got %q", cfg.OracleProvider, got)
+	}
+	if got, _ := persisted["oracle_model"].(string); got != cfg.OracleModel {
+		t.Fatalf("expected oracle_model %q, got %q", cfg.OracleModel, got)
+	}
+	if got, _ := persisted["oracle_enabled"].(bool); got != cfg.OracleEnabled {
+		t.Fatalf("expected oracle_enabled %t, got %t", cfg.OracleEnabled, got)
+	}
+	if got, _ := persisted["oracle_max_output_tokens"].(float64); got != float64(cfg.OracleMaxOutputTokens) {
+		t.Fatalf("expected oracle_max_output_tokens %d, got %v", cfg.OracleMaxOutputTokens, got)
+	}
+	if got, _ := persisted["oracle_max_delta_chars"].(float64); got != float64(cfg.OracleMaxDeltaChars) {
+		t.Fatalf("expected oracle_max_delta_chars %d, got %v", cfg.OracleMaxDeltaChars, got)
+	}
+
+	reloaded, err := config.LoadOrCreate()
+	if err != nil {
+		t.Fatalf("reload config: %v", err)
+	}
+	if reloaded.OracleProvider != cfg.OracleProvider || reloaded.OracleModel != cfg.OracleModel || !reloaded.OracleEnabled || reloaded.OracleMaxOutputTokens != cfg.OracleMaxOutputTokens || reloaded.OracleMaxDeltaChars != cfg.OracleMaxDeltaChars {
+		t.Fatalf("oracle settings did not round-trip: %+v", reloaded)
+	}
+}

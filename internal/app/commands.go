@@ -12,7 +12,7 @@ import (
 	"spettro/internal/indexer"
 )
 
-func (a *App) handleCommand(line string) error {
+func (a *App) handleCommand(line string, ctx context.Context) error {
 	fields := strings.Fields(line)
 	switch fields[0] {
 	case "/help":
@@ -93,11 +93,11 @@ func (a *App) handleCommand(line string) error {
 			SessionDir:      a.cliSessionDir(),
 		}
 		ag.Spec.Permission = a.cfg.Permission
-		result, err := ag.Run(context.Background(), a.pendingPlan)
+		result, err := ag.Run(ctx, a.pendingPlan)
 		if err != nil {
 			return err
 		}
-		a.runOracle(context.Background(), result)
+		a.runOracle(ctx, result)
 		a.printLine(a.ui.Panel(string(a.mode), "Assistant", result.Content))
 		a.pendingPlan = ""
 	case "/index":
@@ -130,22 +130,20 @@ func (a *App) handleOracleCommand(fields []string) error {
 		if a.cfg.OracleProvider == "" || a.cfg.OracleModel == "" {
 			return fmt.Errorf("no oracle model assigned — use /models to pick a model for the oracle role")
 		}
-		if err := a.updateConfig(func(cfg *config.UserConfig) error {
+		if err := a.updateOracleLifecycle(func(cfg *config.UserConfig) error {
 			cfg.OracleEnabled = true
 			return nil
-		}); err != nil {
+		}, func() { a.oracle.SetEnabled(true) }); err != nil {
 			return err
 		}
-		a.oracle.SetEnabled(true)
 		a.printLine("oracle enabled.")
 	case "off":
-		if err := a.updateConfig(func(cfg *config.UserConfig) error {
+		if err := a.updateOracleLifecycle(func(cfg *config.UserConfig) error {
 			cfg.OracleEnabled = false
 			return nil
-		}); err != nil {
+		}, func() { a.oracle.SetEnabled(false) }); err != nil {
 			return err
 		}
-		a.oracle.SetEnabled(false)
 		a.printLine("oracle disabled.")
 	case "status":
 		a.printLine(a.oracle.Status())

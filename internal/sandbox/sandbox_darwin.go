@@ -66,5 +66,7 @@ func wrap(ctx context.Context, p Policy, workspaceDir, name string, args ...stri
 		"/dev",
 	}, darwinHomeRoots)
 	full := append([]string{"-p", profile, name}, args...)
-	return exec.CommandContext(ctx, "sandbox-exec", full...)
+	cmd := exec.CommandContext(ctx, "sandbox-exec", full...)
+	cmd.Dir = workspaceDir
+	return cmd
 }

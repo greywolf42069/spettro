@@ -119,6 +119,9 @@ func (a *App) startModelPicker(prefix string) {
 }
 
 func (a *App) handleModelPickerInput(line string) error {
+	if a.modelPicker.assignRole {
+		return a.handleRoleAssignment(line)
+	}
 	if strings.EqualFold(line, "/cancel") {
 		a.modelPicker = nil
 		a.printLine("model picker closed")
@@ -129,6 +132,29 @@ func (a *App) handleModelPickerInput(line string) error {
 			return fmt.Errorf("selection out of range")
 		}
 		selected := a.modelPicker.items[n-1]
+		// Enter role assignment mode
+		a.modelPicker.assignRole = true
+		a.modelPicker.selected = selected
+		a.printLine(a.ui.Panel(string(a.mode), "Assign Role",
+			fmt.Sprintf("Assign %s:%s to which role?", selected.Provider, selected.Name)))
+		a.printLine("  1) default (primary agent)")
+		a.printLine("  2) oracle (background advisor)")
+		a.printLine("  /cancel to skip")
+		return nil
+	}
+	a.startModelPicker(line)
+	return nil
+}
+
+func (a *App) handleRoleAssignment(line string) error {
+	if strings.EqualFold(line, "/cancel") {
+		a.modelPicker = nil
+		a.printLine("role assignment canceled")
+		return nil
+	}
+	selected := a.modelPicker.selected
+	switch strings.TrimSpace(strings.ToLower(line)) {
+	case "1", "default":
 		if err := a.updateConfig(func(cfg *config.UserConfig) error {
 			cfg.ActiveProvider = selected.Provider
 			cfg.ActiveModel = selected.Name
@@ -138,9 +164,22 @@ func (a *App) handleModelPickerInput(line string) error {
 		}
 		a.modelPicker = nil
 		a.printStatus()
-		return nil
+		a.printLine(fmt.Sprintf("Default model set to %s:%s.", selected.Provider, selected.Name))
+	case "2", "oracle":
+		if err := a.updateConfig(func(cfg *config.UserConfig) error {
+			cfg.OracleProvider = selected.Provider
+			cfg.OracleModel = selected.Name
+			cfg.OracleEnabled = true
+			return nil
+		}); err != nil {
+			return err
+		}
+		a.oracle.AssignModel(selected.Provider, selected.Name)
+		a.modelPicker = nil
+		a.printLine(fmt.Sprintf("Oracle enabled with %s:%s.", selected.Provider, selected.Name))
+	default:
+		return fmt.Errorf("invalid role, choose 1 (default) or 2 (oracle)")
 	}
-	a.startModelPicker(line)
 	return nil
 }
 

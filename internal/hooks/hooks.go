@@ -156,7 +156,7 @@ func Run(ctx context.Context, rule EffectiveRule, input RunInput) (RunResult, er
 	defer cancel()
 
 	raw, _ := json.Marshal(input)
-	cmd := exec.CommandContext(runCtx, "bash", "-lc", rule.Command)
+	cmd := exec.CommandContext(runCtx, "bash", "-c", rule.Command)
 	cmd.Stdin = bytes.NewReader(raw)
 	cmd.Env = append(os.Environ(),
 		"SPETTRO_HOOK_EVENT="+string(input.Event),

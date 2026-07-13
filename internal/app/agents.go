@@ -9,6 +9,7 @@ import (
 
 	"spettro/internal/agent"
 	"spettro/internal/config"
+	"spettro/internal/oracle"
 	"spettro/internal/session"
 )
 
@@ -31,6 +32,7 @@ func (a *App) handlePlanning(ctx context.Context, prompt string) error {
 	if err != nil {
 		return err
 	}
+	a.runOracle(ctx, result)
 	if err := a.store.WriteProjectFile("PLAN.md", result.Content); err != nil {
 		return err
 	}
@@ -64,6 +66,7 @@ func (a *App) handleCoding(ctx context.Context, prompt string) error {
 	if err != nil {
 		return err
 	}
+	a.runOracle(ctx, result)
 	a.printLine(a.ui.Panel(string(a.mode), "Assistant", result.Content))
 	return nil
 }
@@ -87,6 +90,7 @@ func (a *App) handleChat(ctx context.Context, prompt string) error {
 	if err != nil {
 		return err
 	}
+	a.runOracle(ctx, result)
 	a.printLine(a.ui.Panel(string(a.mode), "Assistant", result.Content))
 	return nil
 }
@@ -190,4 +194,58 @@ func commentMessage(args, output string) string {
 func (a *App) cliSessionDir() string {
 	id := "cli-" + session.ProjectHash(a.cwd)
 	return session.SessionDir(a.store.GlobalDir, id)
+}
+
+// runOracle fires the oracle in a background goroutine after an agent run.
+// It passes the agent's response content as the transcript delta for review.
+func (a *App) runOracle(ctx context.Context, result agent.RunResult) {
+	if a.oracle == nil || !a.oracle.Enabled() {
+		return
+	}
+	delta := oracleDelta(result)
+	if delta == "" {
+		return
+	}
+	go a.oracle.Consult(ctx, delta, func(adv oracle.Advice) {
+		a.printLine(a.ui.Panel("oracle", string(adv.Severity), adv.Note))
+	})
+}
+
+func oracleDelta(result agent.RunResult) string {
+	var b strings.Builder
+	if content := strings.TrimSpace(result.Content); content != "" {
+		b.WriteString("### Assistant\n")
+		b.WriteString(content)
+		b.WriteString("\n")
+	}
+	if len(result.Tools) > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("### Tools\n")
+		for _, tr := range result.Tools {
+			b.WriteString("- ")
+			b.WriteString(tr.Name)
+			if tr.Status != "" {
+				b.WriteString(" [")
+				b.WriteString(tr.Status)
+				b.WriteString("]")
+			}
+			if out := compactOracleOutput(tr.Output); out != "" {
+				b.WriteString(": ")
+				b.WriteString(out)
+			}
+			b.WriteString("\n")
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func compactOracleOutput(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	const max = 300
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "..."
 }

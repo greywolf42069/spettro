@@ -60,7 +60,9 @@ func wrap(ctx context.Context, p Policy, workspaceDir, name string, args ...stri
 	}
 	spec, _ := json.Marshal(childSpec{V: 1, Workspace: workspaceDir, Policy: p})
 	full := append([]string{childSentinel, string(spec), "--", name}, args...)
-	return exec.CommandContext(ctx, self, full...)
+	cmd := exec.CommandContext(ctx, self, full...)
+	cmd.Dir = workspaceDir
+	return cmd
 }
 
 // confineParent applies a write-confinement Landlock layer to the current

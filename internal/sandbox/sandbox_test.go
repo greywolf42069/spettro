@@ -13,8 +13,12 @@ import (
 	"spettro/internal/sandbox"
 )
 
+func shQuote(path string) string {
+	return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
+}
+
 func TestCommandUnwrappedWhenDisabled(t *testing.T) {
-	cmd := sandbox.Command(context.Background(), sandbox.Policy{}, t.TempDir(), "bash", "-lc", "true")
+	cmd := sandbox.Command(context.Background(), sandbox.Policy{}, t.TempDir(), "bash", "-c", "true")
 	if filepath.Base(cmd.Path) == "sandbox-exec" {
 		t.Fatalf("disabled sandbox must not wrap the command: %v", cmd.Args)
 	}
@@ -35,7 +39,7 @@ func TestDarwinSandboxConfinesWrites(t *testing.T) {
 
 	// A write inside the workspace is allowed.
 	inside := filepath.Join(ws, "inside.txt")
-	cmd := sandbox.Command(ctx, pol, ws, "bash", "-lc", "echo ok > "+inside)
+	cmd := sandbox.Command(ctx, pol, ws, "bash", "-c", "echo ok > "+shQuote(inside))
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("write inside workspace should succeed: %v", err)
 	}
@@ -51,7 +55,7 @@ func TestDarwinSandboxConfinesWrites(t *testing.T) {
 	}
 	outside := filepath.Join(wd, "sandbox-escape-should-not-exist.txt")
 	t.Cleanup(func() { _ = os.Remove(outside) })
-	cmd2 := sandbox.Command(ctx, pol, ws, "bash", "-lc", "echo escaped > "+outside)
+	cmd2 := sandbox.Command(ctx, pol, ws, "bash", "-c", "echo escaped > "+shQuote(outside))
 	_ = cmd2.Run() // expected to fail; we assert on the filesystem effect
 	if _, err := os.Stat(outside); err == nil {
 		t.Fatalf("write outside workspace should have been blocked, but file exists")
@@ -82,14 +86,14 @@ func TestDarwinReadOnlyDeniesWorkspaceWrite(t *testing.T) {
 	pol := sandbox.Policy{FS: sandbox.FSReadOnly}
 
 	inside := filepath.Join(ws, "inside.txt")
-	cmd := sandbox.Command(ctx, pol, ws, "bash", "-lc", "echo ok > "+inside)
+	cmd := sandbox.Command(ctx, pol, ws, "bash", "-c", "echo ok > "+shQuote(inside))
 	_ = cmd.Run() // expected to fail
 	if _, err := os.Stat(inside); err == nil {
 		t.Fatalf("read-only mode must block writes inside the workspace too")
 	}
 
 	// Reads still work and /dev/null stays writable, or the mode is unusable.
-	if err := sandbox.Command(ctx, pol, ws, "bash", "-lc", "cat /etc/hosts > /dev/null").Run(); err != nil {
+	if err := sandbox.Command(ctx, pol, ws, "bash", "-c", "cat /etc/hosts > /dev/null").Run(); err != nil {
 		t.Fatalf("read + /dev/null write should succeed in read-only mode: %v", err)
 	}
 }
@@ -110,19 +114,19 @@ func TestDarwinReadConfinementBlocksHomeOutsideWorkspace(t *testing.T) {
 
 	pol := sandbox.Policy{FS: sandbox.FSWorkspaceWrite} // reads confined
 
-	if err := sandbox.Command(ctx, pol, ws, "bash", "-lc", "cat "+wsFile+" > /dev/null").Run(); err != nil {
+	if err := sandbox.Command(ctx, pol, ws, "bash", "-c", "cat "+shQuote(wsFile)+" > /dev/null").Run(); err != nil {
 		t.Fatalf("reading inside the workspace must work: %v", err)
 	}
-	if err := sandbox.Command(ctx, pol, ws, "bash", "-lc", "cat /etc/hosts > /dev/null").Run(); err != nil {
+	if err := sandbox.Command(ctx, pol, ws, "bash", "-c", "cat /etc/hosts > /dev/null").Run(); err != nil {
 		t.Fatalf("system reads must stay allowed: %v", err)
 	}
-	out, _ := sandbox.Command(ctx, pol, ws, "bash", "-lc", "cat "+secret).CombinedOutput()
+	out, _ := sandbox.Command(ctx, pol, ws, "bash", "-c", "cat "+shQuote(secret)).CombinedOutput()
 	if strings.Contains(string(out), "topsecret") {
 		t.Fatalf("read confinement must block files outside the workspace/home: got %q", out)
 	}
 	// An explicitly granted read dir is reachable again.
 	pol2 := sandbox.Policy{FS: sandbox.FSWorkspaceWrite, ExtraReadable: []string{secretDir}}
-	if err := sandbox.Command(ctx, pol2, ws, "bash", "-lc", "cat "+secret+" > /dev/null").Run(); err != nil {
+	if err := sandbox.Command(ctx, pol2, ws, "bash", "-c", "cat "+shQuote(secret)+" > /dev/null").Run(); err != nil {
 		t.Fatalf("extra-readable dir should be readable: %v", err)
 	}
 }
@@ -137,7 +141,7 @@ func TestDarwinExtraWritableDir(t *testing.T) {
 	pol := sandbox.Policy{FS: sandbox.FSReadOnly, ExtraWritable: []string{extra}}
 
 	target := filepath.Join(extra, "granted.txt")
-	if err := sandbox.Command(ctx, pol, ws, "bash", "-lc", "echo ok > "+target).Run(); err != nil {
+	if err := sandbox.Command(ctx, pol, ws, "bash", "-c", "echo ok > "+shQuote(target)).Run(); err != nil {
 		t.Fatalf("write into extra writable dir should succeed: %v", err)
 	}
 }
@@ -161,10 +165,10 @@ func TestDarwinNetNoneBlocksLoopback(t *testing.T) {
 	defer cleanup()
 
 	// Positive control: without sandbox the probe must succeed.
-	if err := sandbox.Command(ctx, sandbox.Policy{}, ws, "bash", "-lc", probe).Run(); err != nil {
+	if err := sandbox.Command(ctx, sandbox.Policy{}, ws, "bash", "-c", probe).Run(); err != nil {
 		t.Skipf("loopback probe unavailable on this host: %v", err)
 	}
-	if err := sandbox.Command(ctx, sandbox.Policy{Net: sandbox.NetNone}, ws, "bash", "-lc", probe).Run(); err == nil {
+	if err := sandbox.Command(ctx, sandbox.Policy{Net: sandbox.NetNone}, ws, "bash", "-c", probe).Run(); err == nil {
 		t.Fatal("net=none must block loopback connections")
 	}
 }
@@ -176,10 +180,10 @@ func TestDarwinNetLocalhostAllowsLoopback(t *testing.T) {
 	probe, cleanup := loopbackTarget(t)
 	defer cleanup()
 
-	if err := sandbox.Command(ctx, sandbox.Policy{}, ws, "bash", "-lc", probe).Run(); err != nil {
+	if err := sandbox.Command(ctx, sandbox.Policy{}, ws, "bash", "-c", probe).Run(); err != nil {
 		t.Skipf("loopback probe unavailable on this host: %v", err)
 	}
-	if err := sandbox.Command(ctx, sandbox.Policy{Net: sandbox.NetLocalhost}, ws, "bash", "-lc", probe).Run(); err != nil {
+	if err := sandbox.Command(ctx, sandbox.Policy{Net: sandbox.NetLocalhost}, ws, "bash", "-c", probe).Run(); err != nil {
 		t.Fatalf("net=localhost must allow loopback connections: %v", err)
 	}
 }

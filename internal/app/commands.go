@@ -97,6 +97,7 @@ func (a *App) handleCommand(line string) error {
 		if err != nil {
 			return err
 		}
+		a.runOracle(context.Background(), result)
 		a.printLine(a.ui.Panel(string(a.mode), "Assistant", result.Content))
 		a.pendingPlan = ""
 	case "/index":
@@ -108,8 +109,48 @@ func (a *App) handleCommand(line string) error {
 			return err
 		}
 		a.printLine(a.ui.Panel(string(a.mode), "Indexer", fmt.Sprintf("Indexed %d files into .spettro/index.json", len(snapshot.Entries))))
+	case "/oracle":
+		return a.handleOracleCommand(fields)
 	default:
 		return fmt.Errorf("unknown command: %s", fields[0])
+	}
+	return nil
+}
+
+func (a *App) handleOracleCommand(fields []string) error {
+	if a.oracle == nil {
+		return fmt.Errorf("oracle is not initialized")
+	}
+	if len(fields) < 2 {
+		a.printLine(a.oracle.Status())
+		return nil
+	}
+	switch fields[1] {
+	case "on":
+		if a.cfg.OracleProvider == "" || a.cfg.OracleModel == "" {
+			return fmt.Errorf("no oracle model assigned — use /models to pick a model for the oracle role")
+		}
+		if err := a.updateConfig(func(cfg *config.UserConfig) error {
+			cfg.OracleEnabled = true
+			return nil
+		}); err != nil {
+			return err
+		}
+		a.oracle.SetEnabled(true)
+		a.printLine("oracle enabled.")
+	case "off":
+		if err := a.updateConfig(func(cfg *config.UserConfig) error {
+			cfg.OracleEnabled = false
+			return nil
+		}); err != nil {
+			return err
+		}
+		a.oracle.SetEnabled(false)
+		a.printLine("oracle disabled.")
+	case "status":
+		a.printLine(a.oracle.Status())
+	default:
+		return fmt.Errorf("usage: /oracle [on|off|status]")
 	}
 	return nil
 }

@@ -44,6 +44,11 @@ type UserConfig struct {
 	SpettroPlan       string `json:"spettro_plan,omitempty"`
 	SpettroPlanStatus string `json:"spettro_plan_status,omitempty"`
 
+	// Oracle config: background advisor model.
+	OracleProvider string `json:"oracle_provider,omitempty"`
+	OracleModel    string `json:"oracle_model,omitempty"`
+	OracleEnabled  bool   `json:"oracle_enabled"`
+
 	// Goal mode (/goal): autonomous run-until-done.
 	GoalShellTimeoutSec int `json:"goal_shell_timeout_sec,omitempty"` // per shell/bash tool call in goal runs; 0 → default (600s)
 	GoalMaxIterations   int `json:"goal_max_iterations,omitempty"`    // outer-loop safety cap; 0 → unlimited

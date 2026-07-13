@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"spettro/internal/config"
+	"spettro/internal/oracle"
 	"spettro/internal/provider"
 	"spettro/internal/storage"
 	"spettro/internal/ui"
@@ -22,6 +23,7 @@ type App struct {
 	store       *storage.Store
 	providers   *provider.Manager
 	manifest    config.AgentManifest
+	oracle      *oracle.Oracle
 	pendingPlan string
 	ui          *ui.Renderer
 	setup       *setupWizard
@@ -38,6 +40,10 @@ type setupWizard struct {
 type modelPicker struct {
 	filter string
 	items  []provider.Model
+	// When set, the picker is in role-assignment mode: the user picked
+	// a model and now chooses which role to assign it to.
+	assignRole bool
+	selected   provider.Model
 }
 
 func (a *App) persistUIState() {
@@ -103,7 +109,12 @@ func New(in io.Reader, out io.Writer, cwdFn func() (string, error)) (*App, error
 		store:     store,
 		providers: pm,
 		manifest:  manifest,
-		ui:        ui.NewRenderer(),
+		oracle: oracle.New(oracle.Config{
+			Enabled:  cfg.OracleEnabled,
+			Provider: cfg.OracleProvider,
+			Model:    cfg.OracleModel,
+		}, pm),
+		ui: ui.NewRenderer(),
 	}
 	return app, nil
 }

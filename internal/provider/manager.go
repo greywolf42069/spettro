@@ -46,6 +46,8 @@ func NewManager() *Manager {
 //   - BudgetTokens == 0 → fall back to MaxTokens (backward compat)
 //   - BudgetTokens < 0  → 0, which disables budget validation
 //   - BudgetTokens > 0  → use BudgetTokens directly
+
+
 func resolveBudgetTokens(req Request) int {
 	if req.BudgetTokens == 0 {
 		return req.MaxTokens

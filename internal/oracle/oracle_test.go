@@ -448,6 +448,27 @@ func TestExtractQuotedValueRejectsUnterminatedQuote(t *testing.T) {
 	}
 }
 
+func TestTruncateHeadTailNegativeDoesNotPanic(t *testing.T) {
+	got := TruncateHeadTail("hello world", -1)
+	if got != "hello world" {
+		t.Fatalf("TruncateHeadTail(-1) = %q, want original", got)
+	}
+}
+
+func TestTruncateHeadTailZeroDoesNotPanic(t *testing.T) {
+	got := TruncateHeadTail("hello world", 0)
+	if got != "hello world" {
+		t.Fatalf("TruncateHeadTail(0) = %q, want original", got)
+	}
+}
+
+func TestTruncateHeadTailExactLengthReturnsOriginal(t *testing.T) {
+	got := TruncateHeadTail("hello", 5)
+	if got != "hello" {
+		t.Fatalf("TruncateHeadTail(exact) = %q, want original", got)
+	}
+}
+
 func assertAdvice(t *testing.T, input string, want *Advice) {
 	t.Helper()
 	got := parseAdviseCall(input)

@@ -44,7 +44,9 @@ type Config struct {
 	// MaxOutputTokens caps the advisor model's response. Default 300.
 	MaxOutputTokens int
 	// MaxDeltaChars truncates the transcript delta to prevent waste.
-	// oracle.New normalizes 0 to 1000. Negative means no truncation.
+	// oracle.New normalizes <=0 to 1000. Direct callers that construct
+	// Config{} without New also get safe behaviour from TruncateHeadTail,
+	// which returns the input unchanged when max <= 0.
 	MaxDeltaChars int
 }
 
@@ -436,7 +438,11 @@ If you have nothing to say, output nothing. Silence is the correct expression of
 // TruncateHeadTail keeps the head and tail of a string when it exceeds max
 // runes, inserting a truncation marker. This preserves context from both the
 // beginning (what the agent was asked) and the end (what it decided).
+// When max <= 0 the string is returned unchanged (no truncation).
 func TruncateHeadTail(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
 	runes := []rune(s)
 	if len(runes) <= max {
 		return s
